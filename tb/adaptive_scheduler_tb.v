@@ -9,6 +9,14 @@ module adaptive_scheduler_tb;
 
     reg adaptive_mode = 1;
 
+    // Runtime scheduling configuration
+    reg [2:0] cfg_qos_shift = 2;
+    reg [2:0] cfg_age_shift = 0;
+    reg [2:0] cfg_occupancy_shift = 1;
+    reg cfg_urgent_enable = 1;
+    reg [7:0] cfg_urgent_threshold = 255;
+
+
     reg [3:0] req [0:3];
     reg [3:0] last [0:3];
 
@@ -27,6 +35,12 @@ module adaptive_scheduler_tb;
         .clk(clk),
         .rst_n(rst_n),
         .adaptive_mode(adaptive_mode),
+        .cfg_qos_shift(cfg_qos_shift),
+        .cfg_age_shift(cfg_age_shift),
+        .cfg_occupancy_shift(cfg_occupancy_shift),
+        .cfg_urgent_enable(cfg_urgent_enable),
+        .cfg_urgent_threshold(cfg_urgent_threshold),
+
 
         .req(req),
         .last(last),
@@ -152,6 +166,40 @@ module adaptive_scheduler_tb;
 
         check_grants(1, 0, 0, 0);
         check_grants(0, 1, 0, 0);
+
+
+        // TEST 7: Changing runtime weights changes the selected queue.
+        @(negedge clk);
+        rst_n = 0;
+        for (i = 0; i < 4; i = i + 1)
+            req[i] = 0;
+
+        @(negedge clk);
+        rst_n = 1;
+        adaptive_mode = 1;
+        cfg_urgent_enable = 0;
+        cfg_qos_shift = 0;
+        cfg_age_shift = 0;
+        cfg_occupancy_shift = 4;
+
+        req[0] = 4'b0001;
+        req[1] = 4'b0001;
+        last[0][0] = 1;
+        last[1][0] = 1;
+        qos[0][0] = 3;
+        qos[1][0] = 0;
+        occupancy[0][0] = 1;
+        occupancy[1][0] = 8;
+
+        // Occupancy-heavy configuration selects the deeper queue.
+        check_grants(0, 1, 0, 0);
+
+        @(negedge clk);
+        cfg_qos_shift = 5;
+        cfg_occupancy_shift = 0;
+
+        // QoS-heavy configuration selects the higher-priority queue.
+        check_grants(1, 0, 0, 0);
 
         $display("PASS: All adaptive scheduler tests passed");
         $finish;

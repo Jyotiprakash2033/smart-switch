@@ -105,6 +105,13 @@ module switch_tb;
         .rst_n(rst_n),
 
         .adaptive_mode(adaptive_mode),
+        // Preserve the original adaptive scoring policy.
+        .cfg_qos_shift(3'd2),
+        .cfg_age_shift(3'd0),
+        .cfg_occupancy_shift(3'd1),
+        .cfg_urgent_enable(1'b1),
+        .cfg_urgent_threshold(8'd255),
+
         .clear_stats(clear_stats),
 
         .port_in_valid(port_in_valid),

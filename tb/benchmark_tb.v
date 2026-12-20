@@ -8,6 +8,7 @@
 //   - File-driven packet trace loading
 //   - Concurrent traffic injection across four ingress ports
 //   - Configurable scheduling mode through simulation arguments
+//   - Runtime-configurable priority weights and urgency threshold
 //   - Per-flow payload and metadata verification
 //   - Packet-level latency and completion-time measurement
 //   - Per-QoS latency statistics
@@ -40,6 +41,21 @@ module benchmark_tb;
     reg adaptive_mode = 0;
 
     integer mode_arg = 0;
+
+    // Runtime scheduling configuration
+    reg [2:0] cfg_qos_shift = 2;
+    reg [2:0] cfg_age_shift = 0;
+    reg [2:0] cfg_occupancy_shift = 1;
+    reg cfg_urgent_enable = 1;
+    reg [7:0] cfg_urgent_threshold = 255;
+
+    // Integer CLI values are checked before assignment to narrow registers.
+    integer qos_shift_arg = 2;
+    integer age_shift_arg = 0;
+    integer occupancy_shift_arg = 1;
+    integer urgent_enable_arg = 1;
+    integer urgent_threshold_arg = 255;
+
 
     string traffic_path;
     string result_path;
@@ -97,6 +113,12 @@ module benchmark_tb;
         .rst_n(rst_n),
 
         .adaptive_mode(adaptive_mode),
+        .cfg_qos_shift(cfg_qos_shift),
+        .cfg_age_shift(cfg_age_shift),
+        .cfg_occupancy_shift(cfg_occupancy_shift),
+        .cfg_urgent_enable(cfg_urgent_enable),
+        .cfg_urgent_threshold(cfg_urgent_threshold),
+
         .clear_stats(1'b0),
 
         .port_in_valid(port_in_valid),
@@ -585,6 +607,36 @@ module benchmark_tb;
             $fatal(1, "Scheduling mode must be 0 or 1");
 
         adaptive_mode = (mode_arg == 1);
+
+        //================================================================
+        // PROGRAMMABLE SCHEDULING PROFILE
+        //================================================================
+        if ($value$plusargs("QOS_SHIFT=%d", qos_shift_arg)) begin end
+        if ($value$plusargs("AGE_SHIFT=%d", age_shift_arg)) begin end
+        if ($value$plusargs("OCC_SHIFT=%d", occupancy_shift_arg)) begin end
+        if ($value$plusargs("URGENT_ENABLE=%d", urgent_enable_arg)) begin end
+        if ($value$plusargs("URGENT_THRESHOLD=%d", urgent_threshold_arg)) begin end
+
+        if (qos_shift_arg < 0 || qos_shift_arg > 7 ||
+            age_shift_arg < 0 || age_shift_arg > 7 ||
+            occupancy_shift_arg < 0 || occupancy_shift_arg > 7 ||
+            urgent_enable_arg < 0 || urgent_enable_arg > 1 ||
+            urgent_threshold_arg < 1 || urgent_threshold_arg > 255)
+            $fatal(1, "Invalid scheduler configuration");
+
+        cfg_qos_shift = qos_shift_arg;
+        cfg_age_shift = age_shift_arg;
+        cfg_occupancy_shift = occupancy_shift_arg;
+        cfg_urgent_enable = urgent_enable_arg;
+        cfg_urgent_threshold = urgent_threshold_arg;
+
+        $display("Scheduler configuration:");
+        $display("QoS shift: %0d", cfg_qos_shift);
+        $display("Age shift: %0d", cfg_age_shift);
+        $display("Occupancy shift: %0d", cfg_occupancy_shift);
+        $display("Urgent enable: %0d", cfg_urgent_enable);
+        $display("Urgent threshold: %0d", cfg_urgent_threshold);
+
 
         for (i = 0; i < PORTS; i = i + 1) begin
 

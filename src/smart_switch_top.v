@@ -10,6 +10,7 @@
 //   - End-to-end valid/ready flow control
 //   - Independent per-destination ingress queues
 //   - Round-robin and adaptive QoS scheduling modes
+//   - Runtime-programmable scheduler weights and urgency threshold
 //   - Packet-level arbitration ownership
 //   - Preservation of source, QoS, and packet boundary metadata
 //   - Partial payload byte-mask propagation
@@ -46,6 +47,13 @@ module smart_switch_top #(
 
     input adaptive_mode,
     input clear_stats,
+
+    // Runtime scheduling configuration
+    input [2:0] cfg_qos_shift,
+    input [2:0] cfg_age_shift,
+    input [2:0] cfg_occupancy_shift,
+    input cfg_urgent_enable,
+    input [AGE_WIDTH-1:0] cfg_urgent_threshold,
 
     //====================================================================
     // INGRESS STREAM INTERFACES
@@ -339,6 +347,12 @@ module smart_switch_top #(
         .rst_n(rst_n),
 
         .adaptive_mode(adaptive_mode),
+        .cfg_qos_shift(cfg_qos_shift),
+        .cfg_age_shift(cfg_age_shift),
+        .cfg_occupancy_shift(cfg_occupancy_shift),
+        .cfg_urgent_enable(cfg_urgent_enable),
+        .cfg_urgent_threshold(cfg_urgent_threshold),
+
 
         .req(voq_valid),
         .last(voq_last),
