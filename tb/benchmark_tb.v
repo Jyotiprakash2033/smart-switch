@@ -12,6 +12,7 @@
 //   - Per-flow payload and metadata verification
 //   - Packet-level latency and completion-time measurement
 //   - Per-QoS latency statistics
+//   - Separate source waiting and internal switch latency measurement
 //   - CSV export for external performance analysis
 //
 // DESIGN NOTES:
@@ -153,6 +154,7 @@ module benchmark_tb;
     integer packet_count;
 
     integer packet_release [0:MAX_PACKETS-1];
+    integer packet_header_cycle [0:MAX_PACKETS-1];
     integer packet_source  [0:MAX_PACKETS-1];
     integer packet_dest    [0:MAX_PACKETS-1];
 
@@ -193,6 +195,9 @@ module benchmark_tb;
     integer total_words = 0;
 
     reg [63:0] latency_sum = 0;
+    reg [63:0] source_wait_sum = 0;
+    reg [63:0] switch_latency_sum = 0;
+
 
     reg [63:0] qos_latency_sum [0:3];
 
@@ -265,6 +270,7 @@ module benchmark_tb;
                 // Store packet metadata.
 
                 packet_release[id] = arrival;
+                packet_header_cycle[id] = -1;
                 packet_source[id]  = src;
                 packet_dest[id]    = dest;
 
@@ -340,6 +346,8 @@ module benchmark_tb;
             while (port_in_ready[port] !== 1'b1)
                 @(posedge clk);
 
+            #1;
+
         end
 
     endtask
@@ -386,6 +394,7 @@ module benchmark_tb;
 
                 // Header word
                 drive_word(port, header);
+                packet_header_cycle[id] = cycle_number;
 
                 // Length word
                 @(negedge clk);
@@ -429,6 +438,9 @@ module benchmark_tb;
     integer source;
     integer current_id;
     integer latency;
+    integer source_wait;
+    integer switch_latency;
+
 
     always @(posedge clk) begin
 
@@ -518,6 +530,29 @@ module benchmark_tb;
                         if (latency <= 0)
                             $fatal(1, "Invalid packet latency");
 
+                        if (packet_header_cycle[current_id] < 0)
+                            $fatal(1, "Missing header timestamp");
+
+                        source_wait =
+                            packet_header_cycle[current_id] -
+                            packet_release[current_id];
+
+                        switch_latency =
+                            cycle_number -
+                            packet_header_cycle[current_id] + 1;
+
+                        if (source_wait < 0 ||
+                            switch_latency <= 0 ||
+                            source_wait + switch_latency != latency)
+                            $fatal(1, "Latency decomposition mismatch");
+
+                        source_wait_sum =
+                            source_wait_sum + source_wait;
+
+                        switch_latency_sum =
+                            switch_latency_sum + switch_latency;
+
+
                         completed_packets =
                             completed_packets + 1;
 
@@ -547,7 +582,7 @@ module benchmark_tb;
 
                         $fdisplay(
                             result_file,
-                            "%0d,%0d,%0d,%0d,%0d,%0d,%0d,%0d,%0d",
+                            "%0d,%0d,%0d,%0d,%0d,%0d,%0d,%0d,%0d,%0d,%0d,%0d",
                             mode_arg,
                             current_id,
                             packet_source[current_id],
@@ -556,7 +591,10 @@ module benchmark_tb;
                             packet_length[current_id],
                             packet_release[current_id],
                             cycle_number,
-                            latency
+                            latency,
+                            packet_header_cycle[current_id],
+                            source_wait,
+                            switch_latency
                         );
 
                         // Advance expected per-flow ordering.
@@ -668,7 +706,7 @@ module benchmark_tb;
 
         $fdisplay(
             result_file,
-            "mode,packet_id,source,destination,qos,length_bytes,release_cycle,completion_cycle,latency_cycles"
+            "mode,packet_id,source,destination,qos,length_bytes,release_cycle,completion_cycle,latency_cycles,header_accept_cycle,source_wait_cycles,switch_latency_cycles"
         );
 
         repeat (3) @(negedge clk);
@@ -750,6 +788,13 @@ module benchmark_tb;
 
         $display("Maximum latency: %0d cycles",
                  maximum_latency);
+
+        $display("Average source waiting: %0.2f cycles",
+                 1.0 * source_wait_sum / packet_count);
+
+        $display("Average internal switch latency: %0.2f cycles",
+                 1.0 * switch_latency_sum / packet_count);
+
 
         $display("Bandwidth: %0.3f bits/cycle",
                  8.0 * total_bytes /
