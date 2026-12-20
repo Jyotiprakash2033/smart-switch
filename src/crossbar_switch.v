@@ -1,85 +1,115 @@
 //================================================================================
-// 4x4 Crossbar Switch (Modular Arbitration)
+// Parameterized Crossbar Switch - Scheduler-Controlled Routing Fabric
 //================================================================================
-// Physically routes packets from N input parsers to M output FIFOs.
+// Physically routes payload and packet metadata from ingress Virtual Output
+// Queues to egress ports using centralized scheduler grants.
 //
 // FEATURES:
-//   - Instantiates dedicated round_robin_arbiter modules per output port
-//   - Non-blocking combinational routing matrix based on arbiter grants
-//   - Strictly separates routing logic from arbitration state
+//   - Parameterizable N x N switching matrix
+//   - Combinational grant-controlled datapath
+//   - Parallel transfers to independent output ports
+//   - Preservation of source, QoS, and packet boundary metadata
+//   - Byte-valid mask propagation
 //
 // DESIGN NOTES:
-//   - The generate block builds a 2D request matrix: port_req[out_port][in_port].
-//   - Each output port has its own dedicated round-robin arbiter.
-//   - If multiple inputs request the same output, the external arbiter
-//     guarantees exactly one grant bit is asserted, preventing data collisions.
+//   - Arbitration is performed externally by the adaptive scheduler.
+//   - The grant matrix is indexed as grant[input_port][output_port].
+//   - The scheduler guarantees conflict-free transfer grants.
+//   - Default combinational assignments prevent inferred latches.
+//   - No sequential scheduling state is maintained inside the crossbar.
 //================================================================================
 
 `timescale 1ns/1ns
 
-module crossbar_switch (
-    input                       clk,
-    input                       rst_n,
-    
-    // Array of parsed inputs from 4 ports
-    input      [3:0]            in_valid,
-    input      [31:0]           in_data [0:3],
-    input      [1:0]            in_dest [0:3],
-    
-    // Array of outputs to 4 port FIFOs
-    output reg [3:0]            out_valid,
-    output reg [31:0]           out_data [0:3]
+module crossbar_switch #(
+    parameter PORTS = 4
+)(
+    // Conflict-free scheduler grants
+    // grant[input][output]
+    input [PORTS-1:0] grant [0:PORTS-1],
+
+    // VOQ payload matrix
+    input [31:0] q_data [0:PORTS-1][0:PORTS-1],
+
+    // Packet metadata matrix
+    input [7:0] q_src [0:PORTS-1][0:PORTS-1],
+    input [7:0] q_qos [0:PORTS-1][0:PORTS-1],
+
+    input [PORTS-1:0] q_first [0:PORTS-1],
+    input [PORTS-1:0] q_last  [0:PORTS-1],
+
+    input [3:0] q_keep [0:PORTS-1][0:PORTS-1],
+
+    // Output streams
+    output reg [PORTS-1:0] out_valid,
+
+    output reg [31:0] out_data [0:PORTS-1],
+    output reg [7:0]  out_src  [0:PORTS-1],
+    output reg [7:0]  out_qos  [0:PORTS-1],
+
+    output reg [PORTS-1:0] out_first,
+    output reg [PORTS-1:0] out_last,
+
+    output reg [3:0] out_keep [0:PORTS-1]
 );
 
-    // 2D arrays for routing requests and arbiter grants
-    // [i] = Output Port, [j] = Input Port
-    wire [3:0] port_req [0:3];
-    wire [3:0] port_grant [0:3];
+    integer in_idx;
+    integer out_idx;
 
-    //========================================================================
-    // REQUEST MATRIX & ARBITER INSTANTIATION
-    //========================================================================
-    genvar i, j;
-    generate
-        // Generate logic for all 4 Output Ports
-        for (i = 0; i < 4; i = i + 1) begin : gen_out_ports
-            
-            // Map the destination of each Input Port to the correct request wire
-            for (j = 0; j < 4; j = j + 1) begin : gen_in_reqs
-                assign port_req[i][j] = in_valid[j] && (in_dest[j] == i);
-            end
+    //==================================================
+    // Combinational crossbar datapath
+    //==================================================
 
-            // Instantiate an independent arbiter for this specific Output Port
-            round_robin_arbiter #(
-                .PORTS(4)
-            ) arbiter_inst (
-                .clk  (clk),
-                .rst_n(rst_n),
-                .req  (port_req[i]),
-                .grant(port_grant[i])
-            );
-        end
-    endgenerate
-
-    //========================================================================
-    // COMBINATIONAL MULTIPLEXING (DATAPATH)
-    //========================================================================
-    integer out_idx, in_idx;
-    
     always @(*) begin
-        // Safe default assignments to prevent latches
-        out_valid = 4'b0000;
-        for (out_idx = 0; out_idx < 4; out_idx = out_idx + 1) begin
-            out_data[out_idx] = 32'h0;
-            
-            // Route data from the Input Port that won the arbitration grant
-            for (in_idx = 0; in_idx < 4; in_idx = in_idx + 1) begin
-                if (port_grant[out_idx][in_idx]) begin
+
+        out_valid = 0;
+        out_first = 0;
+        out_last  = 0;
+
+        // Iterate over destination ports.
+        for (out_idx = 0;
+             out_idx < PORTS;
+             out_idx = out_idx + 1) begin
+
+            // Default output values
+            out_data[out_idx] = 0;
+            out_src[out_idx]  = 0;
+            out_qos[out_idx]  = 0;
+            out_keep[out_idx] = 0;
+
+            // Select the input granted access.
+            for (in_idx = 0;
+                 in_idx < PORTS;
+                 in_idx = in_idx + 1) begin
+
+                if (grant[in_idx][out_idx]) begin
+
                     out_valid[out_idx] = 1'b1;
-                    out_data[out_idx]  = in_data[in_idx];
+
+                    out_data[out_idx] =
+                        q_data[in_idx][out_idx];
+
+                    out_src[out_idx] =
+                        q_src[in_idx][out_idx];
+
+                    out_qos[out_idx] =
+                        q_qos[in_idx][out_idx];
+
+                    out_first[out_idx] =
+                        q_first[in_idx][out_idx];
+
+                    out_last[out_idx] =
+                        q_last[in_idx][out_idx];
+
+                    out_keep[out_idx] =
+                        q_keep[in_idx][out_idx];
+
                 end
+
             end
+
         end
+
     end
 
 endmodule
